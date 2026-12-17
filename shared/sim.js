@@ -34,6 +34,9 @@ const TURN_ACCEL = 1100;
 const LIFT_SPEED = 13;
 const SETTLE_SPEED = 5; // gentle, so it doesn't knock the ball back
 const LIFT = 1.4;
+const CLEAR = 0.95; // beyond this angle the feet pass over the ball
+const DRIFT = 0.03; // turning slower than this (per tick) is just a hand sliding
+const GRAB = 0.08; // turning at least this fast takes over from an automatic drop
 const MAX_LAG = 2; // how far a rod may trail the hand, in radians
 const MAX_TURN = 1.5; // hand rotation accepted per tick
 const TAU = Math.PI * 2;
@@ -101,8 +104,9 @@ export function createState(size = 1, seed = 1) {
     rng: seed | 0,
     ball: { x: 0, z: 0, vx: 0, vz: 0 },
     // a: angle, w: angular velocity, aim: where the hand wants the angle,
-    // idle: seconds since the hand last turned, spin: rotation in one go.
-    rods: RODS.map(() => ({ z: 0, vz: 0, a: 0, w: 0, aim: 0, idle: 1, spin: 0 })),
+    // idle: seconds since the hand last turned, spin: rotation in one go,
+    // drop: 1 while a lifted rod comes down by itself to receive the ball.
+    rods: RODS.map(() => ({ z: 0, vz: 0, a: 0, w: 0, aim: 0, idle: 1, spin: 0, drop: 0 })),
     active: [0, 0, 7, 7],
     slides: [0, 0, 0, 0],
   };
@@ -182,6 +186,9 @@ export function isLifted(s, i) {
   return ahead < (dir * s.ball.vx > 8 ? -0.3 : -0.8);
 }
 
+/** Can the feet of rod `i` touch the ball at some angle? */
+const inReach = (s, i) => Math.abs(s.ball.x - RODS[i].x) < LEG + CONTACT;
+
 function applyHand(s, seat, input) {
   if (input) s.slides[seat] = input.slide;
   const rods = rodsOf(s, seat);
@@ -197,15 +204,19 @@ function applyHand(s, seat, input) {
       r.aim = r.a;
       r.idle = 1;
       r.spin = 0;
+      r.drop = isLifted(s, i) ? 1 : 0;
       continue;
     }
     if (changed) r.aim = r.a;
+    // A lifted rod lowers itself for the ball. Only a deliberate turn stops it.
+    if (r.drop && (Math.abs(turn) >= GRAB || Math.abs(r.a) < 0.05)) r.drop = 0;
+    if (r.drop) continue;
     if (Math.abs(turn) > 0.002) {
       // More than one full turn in one go is an illegal spin: the rod jams
       // until the hand stops or reverses.
       r.spin = r.spin * turn < 0 ? turn : r.spin + turn;
       if (Math.abs(r.spin) <= TAU) r.aim = clamp(r.aim + turn, r.a - MAX_LAG, r.a + MAX_LAG);
-      r.idle = 0;
+      r.idle = Math.abs(turn) > DRIFT || inReach(s, i) ? 0 : Math.min(1, r.idle + TICK);
     } else {
       r.idle = Math.min(1, r.idle + TICK);
       if (r.idle > 0.1) r.spin = 0;
@@ -224,11 +235,14 @@ function moveRods(s) {
 
       const lifted = isLifted(s, i);
       const held = i === s.active[seat] && !lifted;
-      // Feet left up in the air swing back down, as a weighted rod does. Feet
-      // near the ball stay exactly where the hand put them, so traps hold.
-      const settle = !held || (r.idle > 0.3 && Math.cos(r.a) < 0.62);
+      // Feet left up in the air swing back down once the ball is gone, as a
+      // weighted rod does. With the ball in reach they stay exactly where the
+      // hand put them, so traps and wind-ups hold.
+      const drop = held && r.drop;
+      const settle = !held || drop || (r.idle > 0.3 && Math.cos(r.a) < 0.62 && !inReach(s, i));
       if (settle) r.aim = lifted ? LIFT : 0;
-      const max = !held ? LIFT_SPEED : settle ? SETTLE_SPEED : TURN_SPEED;
+      // A drop is quick while the feet are above the ball, then gentle.
+      const max = !held || (drop && Math.abs(r.a) > CLEAR) ? LIFT_SPEED : settle ? SETTLE_SPEED : TURN_SPEED;
       const wantW = clamp((r.aim - r.a) * 40, -max, max);
       r.w = toward(r.w, wantW, TURN_ACCEL * DT);
       r.a += r.w * DT;
@@ -313,7 +327,8 @@ function collideRod(s, i, events) {
     const trapping = onTop && Math.abs(r.w) < 9;
     if (distance >= CONTACT + (trapping ? TRAP_SLACK : 0)) continue;
 
-    const footVx = dir * cos * along * r.w;
+    // A foot coming down to receive gives way instead of knocking the ball back.
+    const footVx = r.drop ? 0 : dir * cos * along * r.w;
     const footVz = r.vz;
 
     // Foot on top of the ball, pressing it into the table: a trap. The ball
@@ -381,7 +396,7 @@ export function packState(s) {
   return [
     s.tick, s.size, s.phase, round(s.timer), s.score, s.swapped, s.serveTo, round(s.held), s.rng,
     [x, z, vx, vz].map(round),
-    s.rods.map((r) => [r.z, r.vz, r.a, r.w, r.aim, r.idle, r.spin].map(round)),
+    s.rods.map((r) => [r.z, r.vz, r.a, r.w, r.aim, r.idle, r.spin, r.drop].map(round)),
     s.active, s.slides, round(s.heldAt),
   ];
 }
@@ -392,7 +407,7 @@ export function unpackState(p) {
     tick: p[0], size: p[1], phase: p[2], timer: p[3], score: [...p[4]], swapped: [...p[5]],
     serveTo: p[6], held: p[7], rng: p[8],
     ball: { x, z, vx, vz },
-    rods: p[10].map((r) => ({ z: r[0], vz: r[1], a: r[2], w: r[3], aim: r[4], idle: r[5], spin: r[6] })),
+    rods: p[10].map((r) => ({ z: r[0], vz: r[1], a: r[2], w: r[3], aim: r[4], idle: r[5], spin: r[6], drop: r[7] })),
     active: [...p[11]],
     slides: [...p[12]],
     heldAt: p[13],

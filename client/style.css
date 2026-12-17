@@ -37,6 +37,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .notice p:empty, .error:empty, .wait:empty, .label:empty { display: none; }
 .net { position: fixed; left: 50%; bottom: 20px; translate: -50% 0; background: var(--panel); padding: 8px 16px; border-radius: 6px; }
 
+.version { position: fixed; right: 28px; bottom: 20px; font-size: 15px; color: var(--muted); text-shadow: 0 1px 4px rgb(0 0 0 / .8); pointer-events: none; }
+
 .menu { position: fixed; inset: 0 auto 0 0; width: min(460px, 100%); padding: 24px 24px 24px clamp(24px, 5vw, 72px); display: flex; flex-direction: column; justify-content: safe center; gap: 26px; overflow-y: auto; }
 .menu h1 { font-size: 92px; line-height: .86; font-weight: 800; letter-spacing: -.015em; }
 label, .label { display: block; font-size: 15px; color: var(--muted); margin-bottom: 6px; }

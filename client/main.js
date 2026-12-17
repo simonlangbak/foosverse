@@ -4,7 +4,7 @@ import '@fontsource/barlow-condensed/latin-600.css';
 import '@fontsource/barlow-condensed/latin-700.css';
 import '@fontsource/barlow-condensed/latin-800.css';
 import './style.css';
-import { TICK_RATE, DIR, teamOf, roleOf } from '../shared/sim.js';
+import { TICK_RATE, DIR, RODS, teamOf, roleOf } from '../shared/sim.js';
 import { createScene } from './scene.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
@@ -171,6 +171,7 @@ function refresh() {
   const over = playing && isOver();
   if (over && input.locked) input.unlock();
   $('menu').hidden = mode !== 'menu';
+  $('version').hidden = input.locked;
   $('lobby').hidden = !(mode === 'online' && room.status === 'lobby');
   $('hud').hidden = !playing;
   $('pause').hidden = !playing || over || input.locked;
@@ -417,7 +418,8 @@ function loop(now) {
   while (owed >= STEP) {
     owed -= STEP;
     const events = [];
-    match.tick(match.seat == null ? null : input.take(DIR[teamOf(match.seat)]), events);
+    const { seat, state } = match;
+    match.tick(seat == null ? null : input.take(DIR[teamOf(seat)], RODS[state.active[seat]].range), events);
     if (match.seat != null) for (const e of events) if (e.type !== 'goal') audio.play(e.type, e.power);
     if (match.seat == null && match.state.phase === 'over') attract();
   }

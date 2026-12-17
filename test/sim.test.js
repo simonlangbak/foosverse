@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as sim from '../shared/sim.js';
 import { createBot } from '../shared/bot.js';
+import { readMouse } from '../client/input.js';
 
 function playMatch(size, seed, levels, maxSeconds = 1800) {
   const s = sim.createState(size, seed);
@@ -83,6 +84,59 @@ test('a tilted foot traps the ball and drags it sideways', () => {
   assert.ok(s.rods[i].a < -0.6, `rod stopped by the ball, angle ${s.rods[i].a}`);
   assert.ok(s.ball.z - z0 > 0.25, `ball dragged ${s.ball.z - z0}`);
   assert.ok(Math.abs(s.ball.x - (sim.RODS[i].x - 0.62)) < 0.25);
+});
+
+test('a lifted rod comes down and receives a pass, even if the mouse jitters', () => {
+  for (const t of [0, 1]) for (const jitter of [0, 0.0075, 0.0225]) for (const v of [3, 5, 7, 9]) {
+    const s = sim.createState(1, 1);
+    s.phase = 'play';
+    const i = sim.TEAM_RODS[t][3];
+    const dir = sim.DIR[t];
+    Object.assign(s.rods[i], { a: 1.4, aim: 1.4 });
+    Object.assign(s.ball, { x: sim.RODS[i].x - dir * 1.1, z: 0.1, vx: dir * v, vz: 0 });
+    for (let k = 0; k < 60; k++) {
+      const inputs = [];
+      inputs[t * 2] = { slide: 0, turn: k % 2 ? jitter : -jitter };
+      sim.step(s, inputs);
+    }
+    const ahead = dir * (s.ball.x - sim.RODS[i].x);
+    // Never past the rod. A shaky hand may nudge it back a little further.
+    assert.ok(ahead < 1.1 && ahead > (jitter > 0.01 ? -1.5 : -1.1), `team ${t}, speed ${v}, jitter ${jitter}: ball ended ${ahead} ahead`);
+  }
+});
+
+test('a deliberate turn overrides the automatic drop', () => {
+  const s = sim.createState(1, 1);
+  s.phase = 'play';
+  Object.assign(s.rods[5], { a: 1.4, aim: 1.4, drop: 1 });
+  Object.assign(s.ball, { x: 1.5, z: 1, vx: 0, vz: 0 });
+  sim.step(s, [{ slide: 0, turn: 0.1 }]);
+  assert.equal(s.rods[5].drop, 0);
+  for (let k = 0; k < 60; k++) sim.step(s, []);
+  assert.ok(s.rods[5].a > 1.3, `rod fell to ${s.rods[5].a}`);
+});
+
+test('a wind-up holds while the ball is in reach, and is let down once it is gone', () => {
+  for (const t of [0, 1]) {
+    const { s, rod, rodX, dir } = drive(t, 0.4, [...times(10, -0.115), ...times(180, 0)]);
+    assert.ok(rod.a < -1.1, `wind-up fell to ${rod.a}`);
+    Object.assign(s.ball, { x: rodX + dir * 1.2, z: 1.8, vx: 0, vz: 0 });
+    for (let k = 0; k < 60; k++) sim.step(s, []);
+    assert.ok(Math.abs(rod.a) < 0.1, `feet left up at ${rod.a}`);
+  }
+});
+
+test('the mouse moves every rod equally far', () => {
+  const moved = sim.RODS.map((r) => readMouse(0, 50, r.range).slide * r.range);
+  for (const d of moved) assert.ok(Math.abs(d - moved[0]) < 1e-9);
+});
+
+test('sideways drift in a slide is dropped, flicks and slow turns are not', () => {
+  assert.equal(Math.abs(readMouse(3, 15, 1).turn), 0);
+  const full = readMouse(60, 0, 1).turn;
+  assert.ok(readMouse(60, 60, 1).turn >= full * 0.9);
+  assert.ok(readMouse(-60, 60, 1).turn <= -full * 0.9);
+  assert.equal(readMouse(1, 0, 1).turn, 0.0075);
 });
 
 test('spinning more than one full turn jams the rod', () => {
