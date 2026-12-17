@@ -9,6 +9,7 @@ import { Room, makeCode } from './room.js';
 const DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 const MAX_ROOMS = 200;
 const MAX_MESSAGES_PER_SECOND = 150;
+const MAX_VOICE_PER_SECOND = 70; // 50 expected: one packet every 20 ms
 const MAX_WRONG_CODES = 12;
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
@@ -57,6 +58,11 @@ export async function startServer({ port = 3100, dev = false } = {}) {
 
   const send = (ws, message) => {
     if (ws.readyState !== ws.OPEN) return;
+    if (Buffer.isBuffer(message)) {
+      // Late voice is useless, so drop it rather than queue it.
+      if (ws.bufferedAmount < 16_000) ws.send(message);
+      return;
+    }
     // Skip snapshots for a client that can't keep up; the next one replaces it.
     if (message.t === 'snap' && ws.bufferedAmount > 32_000) return;
     ws.send(JSON.stringify(message));
@@ -97,7 +103,7 @@ export async function startServer({ port = 3100, dev = false } = {}) {
     start: (ws) => ws.room?.start(ws),
     lobby: (ws) => ws.room?.toLobby(ws),
     in: (ws, m) => ws.room?.input(ws, m.q, m.s, m.r),
-    ping: (ws, m) => send(ws, { t: 'pong', at: m.at }),
+    voice: (ws, m) => ws.room?.setVoice(ws, m.on, m.muted),
     leave(ws) {
       ws.room?.leave(ws);
       ws.room = null;
@@ -105,12 +111,16 @@ export async function startServer({ port = 3100, dev = false } = {}) {
   };
 
   wss.on('connection', (ws) => {
-    Object.assign(ws, { room: null, alive: true, wrongCodes: 0, budget: MAX_MESSAGES_PER_SECOND });
+    Object.assign(ws, { room: null, alive: true, wrongCodes: 0, budget: MAX_MESSAGES_PER_SECOND, voiceBudget: MAX_VOICE_PER_SECOND });
     ws._socket.setNoDelay(true);
     ws.on('pong', () => (ws.alive = true));
     ws.on('error', () => {});
     ws.on('close', () => ws.room?.drop(ws));
-    ws.on('message', (data) => {
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) {
+        if (--ws.voiceBudget >= 0 && data.length) ws.room?.relayVoice(ws, data);
+        return;
+      }
       if (--ws.budget < 0) return;
       let m;
       try {
@@ -136,6 +146,7 @@ export async function startServer({ port = 3100, dev = false } = {}) {
     seconds++;
     for (const ws of wss.clients) {
       ws.budget = MAX_MESSAGES_PER_SECOND;
+      ws.voiceBudget = MAX_VOICE_PER_SECOND;
       if (seconds % 5) continue;
       if (!ws.alive) ws.terminate();
       ws.alive = false;

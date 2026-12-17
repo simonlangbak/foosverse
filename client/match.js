@@ -1,4 +1,4 @@
-import { createState, step, unpackState, rodsOf, seatsFor } from '../shared/sim.js';
+import { createState, step, unpackState, rodsOf, seatsFor, isLifted } from '../shared/sim.js';
 import { createBot } from '../shared/bot.js';
 
 const TAU = Math.PI * 2;
@@ -37,6 +37,8 @@ class Match {
       })),
       mine: this.seat == null ? [] : rodsOf(s, this.seat),
       active: this.seat == null ? -1 : s.active[this.seat],
+      // Lifted means the ball isn't there yet: yours, but nothing to control.
+      ready: this.seat != null && !isLifted(s, s.active[this.seat]),
     };
   }
 }

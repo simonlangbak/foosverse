@@ -9,7 +9,7 @@ test.after(() => app.close());
 async function client() {
   const ws = new WebSocket(`ws://localhost:${app.port}/ws`);
   const log = [];
-  ws.on('message', (d) => log.push(JSON.parse(d)));
+  ws.on('message', (d, binary) => log.push(binary ? { t: 'audio', d } : JSON.parse(d)));
   await new Promise((r) => ws.on('open', r));
   return {
     ws, log,
@@ -86,6 +86,32 @@ test('a full game, a wrong code and junk are refused politely', async () => {
   a.send({ t: 'in', q: 1, s: 'x', r: null });
   a.send({ t: 'in', q: 'x' });
   await a.until((m) => m.t === 'snap' && m.ack === 1);
+  for (const x of [a, b, c]) x.ws.close();
+});
+
+test('voice reaches only others who joined it, and never while muted', async () => {
+  const [a, b, c] = [await client(), await client(), await client()];
+  a.send({ t: 'create', name: 'A', size: 2 });
+  const { code, seats } = await a.until(room(() => true));
+  for (const x of [b, c]) {
+    x.send({ t: 'join', code, name: 'x' });
+    await x.until(room(() => true));
+  }
+  const audio = (x) => x.log.filter((m) => m.t === 'audio');
+  a.ws.send(Buffer.from([9, 9])); // not in voice yet
+  a.send({ t: 'voice', on: true });
+  b.send({ t: 'voice', on: true });
+  await a.until(room((m) => m.seats.filter((s) => s.voice).length === 2));
+  a.ws.send(Buffer.from([1, 2, 3]));
+  const heard = await b.until((m) => m.t === 'audio');
+  assert.deepEqual([...heard.d], [seats[0].id, 1, 2, 3]);
+  a.send({ t: 'voice', on: true, muted: true });
+  a.ws.send(Buffer.from([4]));
+  await b.until(room((m) => m.seats[0].muted));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(audio(b).length, 1);
+  assert.equal(audio(a).length, 0, 'no echo to the speaker');
+  assert.equal(audio(c).length, 0, 'not in voice, hears nothing');
   for (const x of [a, b, c]) x.ws.close();
 });
 

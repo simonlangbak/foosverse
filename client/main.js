@@ -9,6 +9,7 @@ import { createScene } from './scene.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { LocalMatch, OnlineMatch } from './match.js';
+import { createVoice } from './voice.js';
 
 const $ = (id) => document.getElementById(id);
 const TEAM_NAMES = ['Red', 'White'];
@@ -31,6 +32,18 @@ let noticeTimer = 0;
 let ws = null;
 let retryUntil = 0;
 
+const voice = createVoice({
+  sendAudio(bytes) {
+    // Late voice is useless, so skip packets while the connection is backed up.
+    if (ws?.readyState === WebSocket.OPEN && room && ws.bufferedAmount < 8000) ws.send(bytes);
+  },
+  onChange() {
+    tellVoice();
+    drawVoice();
+  },
+});
+const tellVoice = () => room && send({ t: 'voice', on: voice.joined, muted: voice.muted });
+
 function send(message) {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
 }
@@ -42,8 +55,9 @@ function connect(hello) {
     ws.close();
   }
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
   ws.onopen = () => send(hello);
-  ws.onmessage = (e) => receive(JSON.parse(e.data));
+  ws.onmessage = (e) => (typeof e.data === 'string' ? receive(JSON.parse(e.data)) : voice.receive(e.data));
   ws.onclose = (e) => {
     if (e.code === 4001) return goHome('This game was opened in another tab.');
     if (!room) return goHome('Can’t reach the server. Check your connection and try again.');
@@ -75,7 +89,9 @@ function receive(m) {
     : m.status === 'over' && !(match instanceof OnlineMatch);
   if (starting) beginMatch(new OnlineMatch(m.you, send));
   if (m.status === 'lobby' && before?.status !== 'lobby') attract();
+  if (retryUntil && voice.joined) tellVoice(); // back after a dropped connection
   retryUntil = 0;
+  voice.keep(m.seats.filter((s) => s.voice).map((s) => s.id));
   $('net').hidden = true;
   if (before && m.status !== 'lobby') {
     for (const s of m.seats) {
@@ -122,6 +138,7 @@ function goHome(error = '') {
     ws.close();
     ws = null;
   }
+  voice.leave();
   room = null;
   retryUntil = 0;
   mode = 'menu';
@@ -161,6 +178,7 @@ function refresh() {
   if (!$('pause').hidden) hideNotice();
   if (playing) drawHud();
   if (!$('lobby').hidden) drawLobby();
+  drawVoice();
   if (over) {
     const mine = teamOf(match.seat);
     const score = match.score;
@@ -175,10 +193,67 @@ function refresh() {
 
 const hostName = () => room.seats.find((s) => s.host)?.name ?? 'the host';
 
-function teamLabel(team) {
-  if (mode === 'practice') return team === 0 ? myName() : `${practiceLevel[0].toUpperCase()}${practiceLevel.slice(1)} bot`;
-  return room.seats.filter((s) => teamOf(s.seat) === team).map((s) => (s.name && !s.away ? s.name : 'Bot')).join(' & ');
+function teamPlayers(team) {
+  if (mode === 'practice') {
+    return [{ id: 0, name: team === 0 ? myName() : `${practiceLevel[0].toUpperCase()}${practiceLevel.slice(1)} bot` }];
+  }
+  return room.seats.filter((s) => teamOf(s.seat) === team).map((s) => (s.name && !s.away ? s : { id: 0, name: 'Bot' }));
 }
+
+/** Tag an element as a player, so it shows when they talk or are muted. */
+function tagPlayer(el, player) {
+  if (!player.id) return;
+  el.dataset.player = player.id;
+  el.classList.toggle('muted', !!player.voice && !!player.muted);
+}
+
+/** The voice controls live in whichever panel is open. */
+function drawVoice() {
+  const online = mode === 'online';
+  const locked = input.locked;
+  $('mic').hidden = !(online && locked && voice.joined);
+  $('mic').textContent = voice.muted ? 'Muted. Press M to talk' : 'Mic on. Press M to mute';
+  $('voice').hidden = !online;
+  if (!online) return;
+  if (!$('lobby').hidden) $('seats').after($('voice'));
+  else if (!$('over').hidden) $('over').append($('voice'));
+  else $('pause').append($('voice'));
+
+  $('voice-join').textContent = voice.joining ? 'Starting…' : voice.joined ? 'Leave voice' : 'Join voice';
+  $('voice-join').disabled = !!voice.blocked || voice.joining;
+  $('voice-mute').hidden = !voice.joined;
+  $('voice-mute').textContent = voice.muted ? 'Unmute (M)' : 'Mute (M)';
+  const others = room.seats.filter((s) => s.voice && s.seat !== room.you);
+  if (voice.blocked) $('voice-note').textContent = voice.blocked;
+  else if (voice.joined) $('voice-note').textContent = others.length ? '' : 'Nobody else is in voice yet';
+  else if (others.length) $('voice-note').textContent = `${others.map((s) => s.name).join(', ')} in voice`;
+  else if (!voice.joining) $('voice-note').textContent ||= 'Talk with everyone in this game';
+
+  // Rebuild the sliders only when people change, so a drag isn't interrupted.
+  const list = voice.joined ? others : [];
+  const key = list.map((s) => `${s.id}:${s.name}`).join();
+  if ($('volumes').dataset.key === key) return;
+  $('volumes').dataset.key = key;
+  $('volumes').replaceChildren(...list.map((s) => {
+    const label = document.createElement('label');
+    const slider = document.createElement('input');
+    Object.assign(slider, { type: 'range', min: 0, max: 2, step: 0.05, value: voice.volume(s.id) });
+    slider.oninput = () => voice.setVolume(s.id, Number(slider.value));
+    label.append(`${s.name}’s volume`, slider);
+    return label;
+  }));
+}
+
+function markTalking() {
+  if (mode !== 'online') return;
+  const me = room.seats.find((s) => s.seat === room.you)?.id;
+  for (const el of document.querySelectorAll('[data-player]')) {
+    const id = Number(el.dataset.player);
+    el.classList.toggle('talking', id === me ? voice.talking : voice.isTalking(id));
+  }
+  $('mic').classList.toggle('talking', voice.talking);
+}
+setInterval(markTalking, 100);
 
 /** Your own team is always on the left, matching your view of the table. */
 function drawHud() {
@@ -187,7 +262,14 @@ function drawHud() {
     const el = $('hud').children[i];
     el.style.setProperty('--t', `var(--t${team})`);
     el.querySelector('.num').textContent = match.score[team];
-    el.querySelector('b').textContent = teamLabel(team);
+    el.querySelector('.who').replaceChildren(...teamPlayers(team).map((p) => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = p.name;
+      li.append(document.createElement('i'), name);
+      tagPlayer(li, p);
+      return li;
+    }));
   });
 }
 
@@ -209,6 +291,7 @@ function drawLobby() {
       const role = room.size === 2 ? ['Defence', 'Attack'][s.seat & 1] : '';
       el.className = `seat${s.seat === room.you ? ' you' : ''}`;
       el.append(s.name ?? 'Sit here', note);
+      tagPlayer(el, s);
       note.textContent = s.away ? 'Reconnecting' : s.name ? role : `${role ? `${role}, ` : ''}bot if empty`;
       if (!s.name) el.onclick = () => send({ t: 'sit', seat: s.seat });
       box.append(el);
@@ -239,7 +322,7 @@ function announce() {
   if (role !== shown.role && input.locked) {
     const first = shown.role === null;
     shown.role = role;
-    const text = role === 'defence' ? 'Goalkeeper and defenders, marked in yellow' : 'Midfield and forwards, marked in yellow';
+    const text = role === 'defence' ? 'Goalkeeper and defenders, marked in blue' : 'Midfield and forwards, marked in blue';
     if (role !== 'all') flash(first ? `You’re in ${role}` : `You’re now in ${role}`, text, 2.2);
   }
   const phase = online ? match.phase : match.state.phase;
@@ -298,6 +381,17 @@ $('resume').onclick = () => {
   audio.wake();
   input.lock();
 };
+$('voice-join').onclick = async () => {
+  if (voice.joined) return voice.leave();
+  $('voice-note').textContent = '';
+  const problem = await voice.join();
+  if (problem) $('voice-note').textContent = problem;
+};
+$('voice-mute').onclick = () => voice.toggleMute();
+addEventListener('keydown', (e) => {
+  const typing = e.target.matches?.('input:not([type=range]), select');
+  if (e.code === 'KeyM' && !e.repeat && !typing && !e.ctrlKey && !e.metaKey) voice.toggleMute();
+});
 $('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(location.href);

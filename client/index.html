@@ -11,10 +11,11 @@
 <canvas id="table"></canvas>
 
 <div class="hud" id="hud" hidden>
-  <div class="side"><span class="num"></span><span class="who"><i></i><b></b></span></div>
-  <div class="side"><span class="num"></span><span class="who"><i></i><b></b></span></div>
+  <div class="side"><span class="num"></span><ul class="who"></ul></div>
+  <div class="side"><span class="num"></span><ul class="who"></ul></div>
 </div>
 <div class="notice" id="notice" role="status" hidden><h2></h2><p></p></div>
+<p class="mic" id="mic" hidden></p>
 <p class="net" id="net" role="status" hidden></p>
 
 <main class="menu" id="menu">
@@ -41,6 +42,10 @@
     <button class="quiet" id="copy">Copy link</button>
   </header>
   <div class="seats" id="seats"></div>
+  <div class="voice" id="voice">
+    <div class="row"><button class="quiet" id="voice-join"></button><button class="quiet" id="voice-mute"></button><p class="wait" id="voice-note" role="status"></p></div>
+    <div class="volumes" id="volumes"></div>
+  </div>
   <div class="row end">
     <div id="level-wrap"><label for="level">Bot level</label>
       <select id="level"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></div>
@@ -55,6 +60,7 @@
   <dl>
     <div><dt>Mouse up and down</dt><dd>Slide your rods</dd></div>
     <div><dt>Mouse left and right</dt><dd>Turn the men. Flick right to shoot, ease over the ball to trap it</dd></div>
+    <div><dt>Blue rod</dt><dd>The one in your hand. The game moves you to the rod nearest the ball</dd></div>
     <div><dt>Esc</dt><dd>Let go of the rods</dd></div>
   </dl>
   <div class="sliders">

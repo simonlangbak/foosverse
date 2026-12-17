@@ -10,6 +10,10 @@ Realistic 3D foosball in the browser, 1v1 or 2v2. Start a game, share the five-l
 - Bots fill empty seats and cover anyone who drops out. Their seat is held for 30 seconds; after that, anyone with the code can take it.
 - One full turn of a rod at most, and 12 seconds at most with the ball at one rod.
 
+## Voice
+
+Anyone in an online game can join voice from the lobby or the pause screen. M mutes. Audio is relayed through the game server over the same connection as the game, so players never see each other's IP addresses and no extra ports are needed. Nothing is recorded. Browsers only allow the microphone over HTTPS (or on `localhost`).
+
 ## Run it
 
 ```sh
@@ -40,4 +44,5 @@ Games live in memory only, so restarting the server ends the ones in progress. R
 | `server/index.js` | Web server, WebSocket, game codes |
 | `client/match.js` | Local practice, and online prediction and correction |
 | `client/input.js` | Mouse and keys become `slide` and `turn`; gamepad support belongs here |
+| `client/voice.js` | Voice chat: microphone, Opus encoding, playback |
 | `client/scene.js` | The 3D table |

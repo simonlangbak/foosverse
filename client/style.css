@@ -17,8 +17,19 @@ h1, h2, .num, button, .code { font-family: 'Barlow Condensed', sans-serif; }
 .side { display: grid; justify-items: start; gap: 8px; }
 .side:last-child { justify-items: end; }
 .num { font-size: clamp(64px, 8.5vw, 124px); line-height: .78; font-weight: 700; font-variant-numeric: tabular-nums; }
-.who { display: flex; align-items: center; gap: 9px; max-width: 17vw; }
-.who b { font-weight: 500; overflow-wrap: anywhere; }
+.who { list-style: none; padding: 0; display: grid; gap: 3px; max-width: 17vw; font-weight: 500; }
+.side:last-child .who { justify-items: end; }
+.who li { display: flex; align-items: center; gap: 9px; overflow-wrap: anywhere; }
+.side:last-child li { flex-direction: row-reverse; }
+[data-player].talking i, .seat.talking { box-shadow: 0 0 0 3px #6fe08a; }
+.who li.muted::after, .seat.muted small::after { content: 'muted'; font-size: 14px; color: var(--muted); font-weight: 400; }
+.seat.muted small:not(:empty)::after { content: ', muted'; }
+.mic { position: fixed; left: 28px; bottom: 20px; background: var(--panel); padding: 8px 16px; border-radius: 6px; }
+.mic.talking { box-shadow: 0 0 0 3px #6fe08a; }
+.voice { display: grid; gap: 14px; border-top: 1.5px solid var(--edge); padding-top: 20px; }
+.volumes { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 18px; }
+.volumes:empty { display: none; }
+button:disabled { opacity: .5; cursor: not-allowed; }
 .who i, .seats h2 i { width: 13px; height: 13px; border-radius: 50%; background: var(--t); flex: none; }
 .notice { position: fixed; left: 50%; top: 18px; translate: -50% 0; background: var(--panel); padding: 12px 28px; border-radius: 8px; text-align: center; pointer-events: none; }
 .notice h2 { font-size: 46px; line-height: 1.05; font-weight: 700; }

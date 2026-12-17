@@ -20,6 +20,8 @@ test('prediction keeps own rods instant and correct over a 120 ms round trip', (
   let slide = 0;
   let worst = 0;
   let checks = 0;
+  let swappedAt = 0;
+  let roles = '0,0';
   for (; now < 60 * 40; now++) {
     while (wires.up[0]?.at <= now) {
       const { m } = wires.up.shift();
@@ -30,7 +32,13 @@ test('prediction keeps own rods instant and correct over a 120 ms round trip', (
       const { m } = wires.down.shift();
       const before = match.live ? structuredClone(match.state) : null;
       match.snapshot(m.s, m.ack);
-      if (before && now > 60 && before.swapped.join() === match.state.swapped.join()) {
+      if (match.state.swapped.join() !== roles || before?.swapped.join() !== roles) {
+        roles = match.state.swapped.join();
+        swappedAt = now;
+      }
+      // Just after a swap the rods we take over were last moved by someone
+      // else, so one correction there is expected.
+      if (before && now > swappedAt + 60) {
         worst = Math.max(worst, Math.abs(own(before).z - own(match.state).z));
         checks++;
       }

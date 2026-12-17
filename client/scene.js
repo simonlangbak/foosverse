@@ -10,7 +10,7 @@ const theme = {
   field: ['#1f5a3a', '#1b5034'], line: '#e9e2c8',
   teams: ['#b3261e', '#ece3cc'], shorts: ['#f1e9d6', '#23304f'], grip: '#15110e',
 };
-const YELLOW = '#f2b430';
+const MINE = '#1fb6ff'; // everything the player controls; nothing else is blue
 const WALL = 0.42;
 const WALL_TOP = 1.28;
 const FLOOR_Y = -6.2;
@@ -113,6 +113,17 @@ function glowTexture() {
     fade.addColorStop(1, 'rgb(255 255 255 / 0)');
     g.fillStyle = fade;
     g.fillRect(0, 0, 128, 128);
+  });
+}
+
+function laneTexture() {
+  return canvasTexture(128, 8, (g, w, h) => {
+    const fade = g.createLinearGradient(0, 0, w, 0);
+    for (const [at, alpha] of [[0, 0], [0.12, 0.9], [0.2, 0.45], [0.8, 0.45], [0.88, 0.9], [1, 0]]) {
+      fade.addColorStop(at, `rgb(255 255 255 / ${alpha})`);
+    }
+    g.fillStyle = fade;
+    g.fillRect(0, 0, w, h);
   });
 }
 
@@ -259,11 +270,12 @@ export function createScene(canvas) {
     group.position.set(def.x, ROD_Y, 0);
     scene.add(group);
     const half = HALF_W + WALL + def.range + 0.12;
-    mesh(new THREE.CylinderGeometry(0.06, 0.06, half * 2, 16).rotateX(Math.PI / 2), chrome, 0, 0, 0, group);
+    const shaftMat = chrome.clone();
+    mesh(new THREE.CylinderGeometry(0.065, 0.065, half * 2, 16).rotateX(Math.PI / 2), shaftMat, 0, 0, 0, group);
     for (const z of def.men) {
       const man = mesh(manGeo[def.team], manMat, 0, 0, z, group);
       man.rotation.y = def.team ? Math.PI : 0;
-      mesh(collar, chrome, 0, 0, z, group);
+      mesh(collar, shaftMat, 0, 0, z, group);
     }
     const reach = HALF_W - def.range - 0.1;
     for (const z of [-reach, reach]) mesh(stop, rubber, 0, 0, z, group);
@@ -274,10 +286,19 @@ export function createScene(canvas) {
     mesh(grip, gripMat, 0, 0, side * (half - 0.06), group);
     for (const z of [-1, 1]) mesh(bushing, rubber, def.x, ROD_Y, z * (HALF_W + WALL / 2));
     // A plate on the rim in front of the rod's owner, lit when the rod is yours.
-    const plateMat = new THREE.MeshStandardMaterial({ color: YELLOW, roughness: 0.5 });
-    const plate = mesh(new RoundedBoxGeometry(0.62, 0.06, 0.26, 3, 0.03), plateMat, def.x, WALL_TOP + 0.06, side * (HALF_W + WALL / 2));
-    return { group, gripMat, plate, plateMat };
+    const plateMat = new THREE.MeshStandardMaterial({ color: MINE, roughness: 0.5 });
+    const plate = mesh(new RoundedBoxGeometry(0.8, 0.06, 0.3, 3, 0.03), plateMat, def.x, WALL_TOP + 0.06, side * (HALF_W + WALL / 2));
+    return { group, gripMat, shaftMat, plate, plateMat };
   });
+  // Lit strip on the field under the rod in hand; flares when control moves.
+  const lane = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.05, HALF_W * 2).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: laneTexture(), color: '#5fd0ff', transparent: true, depthWrite: false }),
+  );
+  lane.position.y = 0.006;
+  scene.add(lane);
+  let laneRod = -1;
+  let flare = 0;
 
   /* ball: saturated and slightly self-lit so it stands out from both teams */
   const ball = mesh(
@@ -351,7 +372,7 @@ export function createScene(canvas) {
   let pace = 1 / 60;
   let settled = 0;
 
-  /** frame: { ball: {x, z}, rods: [{z, a}], mine: rod indices, active: index } */
+  /** frame: { ball: {x, z}, rods: [{z, a}], mine: rod indices, active: index, ready } */
   function draw(frame, dt = 0.016) {
     // On a slow graphics card, trade sharpness for a steady frame rate.
     pace += (Math.min(dt, 0.1) - pace) * 0.03;
@@ -364,12 +385,25 @@ export function createScene(canvas) {
       rods[i].group.position.z = r.z;
       rods[i].group.rotation.z = DIR[RODS[i].team] * r.a;
       const own = frame.mine?.includes(i);
-      rods[i].gripMat.color.set(own ? YELLOW : theme.grip);
-      rods[i].gripMat.emissive.set(i === frame.active ? '#a85a00' : '#000');
-      rods[i].plate.visible = !!own;
-      rods[i].plateMat.color.set(i === frame.active ? '#ffd21a' : '#6b4308');
-      rods[i].plateMat.emissive.set(i === frame.active ? '#c98a00' : '#000');
+      const live = i === frame.active && frame.ready;
+      const { gripMat, shaftMat, plate, plateMat } = rods[i];
+      gripMat.color.set(own ? MINE : theme.grip);
+      shaftMat.color.set(live ? MINE : '#d6dade');
+      shaftMat.metalness = live ? 0.2 : 1;
+      shaftMat.emissive.set(live ? '#0a86d8' : '#000');
+      plate.visible = !!own;
+      plateMat.color.set(live ? MINE : '#0c3d58');
+      plateMat.emissive.set(live ? '#0a86d8' : '#000');
     });
+    const liveRod = frame.ready ? frame.active : -1;
+    if (liveRod !== laneRod) {
+      laneRod = liveRod;
+      flare = 1;
+    }
+    flare = Math.max(0, flare - dt * 3.5);
+    lane.visible = laneRod >= 0;
+    if (lane.visible) lane.position.x = RODS[laneRod].x;
+    lane.material.opacity = 0.5 + flare * 0.5;
     const { x, z } = frame.ball;
     const dx = x - last.x;
     const dz = z - last.z;

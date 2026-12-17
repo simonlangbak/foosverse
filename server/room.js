@@ -11,7 +11,8 @@ export const makeCode = () => Array.from({ length: 5 }, () => LETTERS[randomInt(
 
 /**
  * One game. Lives in memory only. `send(conn, message)` delivers to a client;
- * a seat is { name, token, conn, queue, ack, leftAt } while a person owns it.
+ * a seat is { id, name, token, conn, queue, ack, leftAt, voice, muted } while a
+ * person owns it. `id` identifies a person to the others, whatever seat they take.
  */
 export class Room {
   constructor(code, size, send) {
@@ -25,6 +26,7 @@ export class Room {
     this.host = null; // token
     this.state = null;
     this.emptySince = Date.now();
+    this.lastId = 0;
   }
 
   get valid() {
@@ -44,7 +46,7 @@ export class Room {
     const back = token && this.people().find((p) => p.token === token);
     if (back) {
       const old = back.conn;
-      Object.assign(back, { conn, name, leftAt: 0, queue: [], ack: 0 });
+      Object.assign(back, { conn, name, leftAt: 0, queue: [], ack: 0, voice: false, muted: false });
       this.changed();
       return old && old !== conn ? { replaced: old } : {};
     }
@@ -53,7 +55,10 @@ export class Room {
     const open = this.valid.filter((i) => !this.seats[i]);
     open.sort((a, b) => count(teamOf(a)) - count(teamOf(b)) || a - b);
     if (!open.length) return false;
-    const person = { name, token: randomBytes(16).toString('hex'), conn, queue: [], ack: 0, leftAt: 0 };
+    do this.lastId = (this.lastId % 255) + 1; while (this.people().some((p) => p.id === this.lastId));
+    const person = {
+      id: this.lastId, name, token: randomBytes(16).toString('hex'), conn, queue: [], ack: 0, leftAt: 0, voice: false, muted: false,
+    };
     this.seats[open[0]] = person;
     this.changed();
     return {};
@@ -63,7 +68,7 @@ export class Room {
   drop(conn) {
     const i = this.seatOf(conn);
     if (i < 0) return;
-    Object.assign(this.seats[i], { conn: null, leftAt: Date.now(), queue: [] });
+    Object.assign(this.seats[i], { conn: null, leftAt: Date.now(), queue: [], voice: false });
     this.changed();
   }
 
@@ -122,6 +127,22 @@ export class Room {
     }
   }
 
+  setVoice(conn, on, muted) {
+    const p = this.seats[this.seatOf(conn)];
+    if (!p) return;
+    p.voice = !!on;
+    p.muted = !!muted;
+    this.changed();
+  }
+
+  /** Pass one voice packet on to everyone else in voice, tagged with who spoke. */
+  relayVoice(conn, packet) {
+    const from = this.seats[this.seatOf(conn)];
+    if (!from?.voice || from.muted) return;
+    const tagged = Buffer.concat([Buffer.of(from.id), packet]);
+    for (const p of this.people()) if (p !== from && p.conn && p.voice) this.send(p.conn, tagged);
+  }
+
   changed() {
     const here = this.people().filter((p) => p.conn);
     if (!here.length) this.emptySince ||= Date.now();
@@ -131,7 +152,10 @@ export class Room {
     }
     const seats = this.valid.map((i) => {
       const p = this.seats[i];
-      return { seat: i, name: p?.name ?? null, away: !!p && !p.conn, host: !!p && p.token === this.host };
+      return {
+        seat: i, id: p?.id ?? 0, name: p?.name ?? null, away: !!p && !p.conn, host: !!p && p.token === this.host,
+        voice: !!p?.voice, muted: !!p?.muted,
+      };
     });
     for (const p of here) {
       this.send(p.conn, {
