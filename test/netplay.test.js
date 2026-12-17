@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Room } from '../server/room.js';
+import { OnlineMatch } from '../client/match.js';
+import { rodsOf } from '../shared/sim.js';
+
+// Plays against bots through a fake connection with a fixed one-way delay.
+test('prediction keeps own rods instant and correct over a 120 ms round trip', () => {
+  const delay = 7; // ticks each way, about 117 ms
+  const wires = { up: [], down: [] };
+  let now = 0;
+  const me = {};
+  const room = new Room('ABCDE', 2, (conn, m) => {
+    if (m.t === 'snap') wires.down.push({ at: now + delay, m: structuredClone(m) });
+  });
+  room.join(me, 'Me');
+  room.start(me);
+  const match = new OnlineMatch(0, (m) => wires.up.push({ at: now + delay, m }));
+  const own = (s) => s.rods[rodsOf(s, 0)[0]];
+  let slide = 0;
+  let worst = 0;
+  let checks = 0;
+  for (; now < 60 * 40; now++) {
+    while (wires.up[0]?.at <= now) {
+      const { m } = wires.up.shift();
+      room.input(me, m.q, m.s, m.r);
+    }
+    room.tick();
+    while (wires.down[0]?.at <= now) {
+      const { m } = wires.down.shift();
+      const before = match.live ? structuredClone(match.state) : null;
+      match.snapshot(m.s, m.ack);
+      if (before && now > 60 && before.swapped.join() === match.state.swapped.join()) {
+        worst = Math.max(worst, Math.abs(own(before).z - own(match.state).z));
+        checks++;
+      }
+    }
+    slide = Math.sin(now / 12);
+    match.tick({ slide, turn: 0 }, []);
+    const f = match.frame(0.5, 1 / 60);
+    assert.ok(Number.isFinite(f.ball.x) && Number.isFinite(f.rods[0].z));
+  }
+  assert.ok(checks > 500);
+  assert.ok(worst < 0.05, `own rod was corrected by ${worst}`);
+  assert.ok(match.pending.length < delay * 2 + 6, `pending ${match.pending.length}`);
+});
