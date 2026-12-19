@@ -2,11 +2,14 @@
 
 Realistic 3D foosball in the browser, 1v1 or 2v2. Start a game, share the five-letter code, play to 10.
 
+![A foosball table with red and white players, mid-match](docs/foosverse.jpg)
+
 ## Rules
 
 - The mouse is your hand: up and down slides your rods, left and right turns the men. WASD or the arrow keys work too.
 - The game picks which of your rods is in hand, and lifts the ones that would block your own shot.
 - A lifted rod comes down by itself to receive the ball. With the ball in reach, the men stay exactly where you turn them, so you can pin it or hold a wind-up.
+- While the defence is in hand, the goalkeeper leans a little towards the gap the defenders leave.
 - In 2v2 one player has goalkeeper and defence, the other midfield and attack. When a team scores, its players swap.
 - Bots fill empty seats and cover anyone who drops out. Their seat is held for 30 seconds; after that, anyone with the code can take it.
 - One full turn of a rod at most, and 12 seconds at most with the ball at one rod.

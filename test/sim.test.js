@@ -126,6 +126,40 @@ test('a wind-up holds while the ball is in reach, and is let down once it is gon
   }
 });
 
+test('the keeper leans towards the gap behind the defence, slowly and only a little', () => {
+  for (const t of [0, 1]) {
+    const s = sim.createState(1, 1);
+    s.phase = 'play';
+    const [keeper, defence, , attack] = sim.TEAM_RODS[1 - t];
+    const seat = (1 - t) * 2;
+    const hold = (rod, z, slide, ticks) => {
+      for (let k = 0; k < ticks; k++) {
+        Object.assign(s.ball, { x: sim.RODS[rod].x - sim.DIR[1 - t] * 0.4, z, vx: 0, vz: 0 });
+        s.held = 0;
+        const inputs = [];
+        inputs[seat] = { slide, turn: 0 };
+        sim.step(s, inputs);
+      }
+    };
+    const shooting = sim.TEAM_RODS[t][3];
+    hold(shooting, 0, 0.6, 5);
+    assert.equal(s.active[seat], defence);
+    assert.ok(Math.abs(s.cover[1 - t]) < 0.1, 'leans only gradually');
+    hold(shooting, 0, 0.6, 90);
+    const byHand = 0.6 * sim.RODS[keeper].range;
+    const gap = sim.openGap(s, 1 - t);
+    const z = s.rods[keeper].z;
+    assert.ok(Math.abs(z - gap) < Math.abs(byHand - gap), `keeper ${z}, hand ${byHand}, gap ${gap}`);
+    assert.ok(Math.abs(z - byHand) < 0.36, `strayed ${z - byHand}`);
+    // With the ball at the keeper, or up front, the hand decides alone.
+    for (const rod of [keeper, attack]) {
+      hold(rod, 0, 0.6, 60);
+      assert.equal(s.cover[1 - t], 0);
+      assert.ok(Math.abs(s.rods[keeper].z - byHand) < 0.01);
+    }
+  }
+});
+
 test('the mouse moves every rod equally far', () => {
   const moved = sim.RODS.map((r) => readMouse(0, 50, r.range).slide * r.range);
   for (const d of moved) assert.ok(Math.abs(d - moved[0]) < 1e-9);

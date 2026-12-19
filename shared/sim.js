@@ -39,6 +39,12 @@ const DRIFT = 0.03; // turning slower than this (per tick) is just a hand slidin
 const GRAB = 0.08; // turning at least this fast takes over from an automatic drop
 const MAX_LAG = 2; // how far a rod may trail the hand, in radians
 const MAX_TURN = 1.5; // hand rotation accepted per tick
+const COVER = 0.35; // how far the keeper may leave the hand to cover a gap
+const COVER_SPEED = 1; // slow enough that a quick move before a shot beats it
+const UNCOVER_SPEED = 2; // how fast the hand gets the keeper back
+// The keeper looks at the ball this often and acts on the look before. That is
+// its reaction time, and lets a browser predict it despite network delay.
+const COVER_TICKS = 12;
 const TAU = Math.PI * 2;
 const HOLD_SECONDS = 12; // possession limit: how long the ball may stay at one rod
 
@@ -109,6 +115,11 @@ export function createState(size = 1, seed = 1) {
     rods: RODS.map(() => ({ z: 0, vz: 0, a: 0, w: 0, aim: 0, idle: 1, spin: 0, drop: 0 })),
     active: [0, 0, 7, 7],
     slides: [0, 0, 0, 0],
+    // Per team: how far the keeper stands from where the hand put it, the spot
+    // it is leaning to, and the one it goes for next. Null is none.
+    cover: [0, 0],
+    coverTo: [null, null],
+    coverNext: [null, null],
   };
   s.serveTo = random(s) < 0.5 ? 0 : 1;
   return s;
@@ -140,7 +151,10 @@ export function step(s, inputs, events) {
       }
     }
   }
-  for (const seat of seatsFor(s.size)) applyHand(s, seat, inputs[seat]);
+  for (const seat of seatsFor(s.size)) {
+    applyHand(s, seat, inputs[seat]);
+    coverGoal(s, seat);
+  }
   for (let i = 0; i < SUBSTEPS; i++) {
     moveRods(s);
     if (s.phase !== 'play') continue;
@@ -189,6 +203,57 @@ export function isLifted(s, i) {
 /** Can the feet of rod `i` touch the ball at some angle? */
 const inReach = (s, i) => Math.abs(s.ball.x - RODS[i].x) < LEG + CONTACT;
 
+/**
+ * Where the keeper should stand to close the widest part of the goal that the
+ * defenders leave open to a straight shot. Null when they leave nothing.
+ */
+export function openGap(s, team) {
+  const [keeper, defence] = TEAM_RODS[team];
+  const b = s.ball;
+  const mouth = GOAL_HALF - BALL_R;
+  const goalX = -DIR[team] * HALF_L;
+  // How far along the way to the goal line the shot passes a rod.
+  const at = (i) => (RODS[i].x - b.x) / (goalX - b.x);
+  const past = at(defence);
+  const shadow = FOOT_HZ + CONTACT;
+  const gaps = [[-mouth, mouth]];
+  if (past > 0.02) {
+    for (const man of RODS[defence].men) {
+      const z = man + s.rods[defence].z;
+      const from = b.z + (z - shadow - b.z) / past;
+      const to = b.z + (z + shadow - b.z) / past;
+      for (let g = gaps.length - 1; g >= 0; g--) {
+        const [lo, hi] = gaps[g];
+        if (to <= lo || from >= hi) continue;
+        gaps.splice(g, 1);
+        if (from > lo) gaps.push([lo, from]);
+        if (to < hi) gaps.push([to, hi]);
+      }
+    }
+  }
+  let best = null;
+  for (const g of gaps) if (!best || g[1] - g[0] > best[1] - best[0]) best = g;
+  return best && b.z + ((best[0] + best[1]) / 2 - b.z) * at(keeper);
+}
+
+/**
+ * One hand holds both back rods. While it plays the defence, the keeper leans
+ * towards the gap, as a second hand would.
+ */
+function coverGoal(s, seat) {
+  const team = teamOf(seat);
+  const [keeper, defence] = TEAM_RODS[team];
+  if (!rodsOf(s, seat).includes(keeper)) return;
+  if (s.tick % COVER_TICKS === 0) {
+    s.coverTo[team] = s.coverNext[team];
+    s.coverNext[team] = s.phase === 'play' && s.active[seat] === defence ? openGap(s, team) : null;
+  }
+  const to = s.active[seat] === keeper ? null : s.coverTo[team];
+  const want = to === null ? 0 : clamp(to - s.slides[seat] * RODS[keeper].range, -COVER, COVER);
+  const speed = s.active[seat] === keeper ? UNCOVER_SPEED : COVER_SPEED;
+  s.cover[team] = toward(s.cover[team], want, speed * TICK);
+}
+
 function applyHand(s, seat, input) {
   if (input) s.slides[seat] = input.slide;
   const rods = rodsOf(s, seat);
@@ -228,7 +293,8 @@ function moveRods(s) {
   for (const seat of seatsFor(s.size)) {
     for (const i of rodsOf(s, seat)) {
       const r = s.rods[i];
-      const goal = s.slides[seat] * RODS[i].range;
+      const lean = i === TEAM_RODS[teamOf(seat)][0] ? s.cover[teamOf(seat)] : 0;
+      const goal = clamp(s.slides[seat] * RODS[i].range + lean, -RODS[i].range, RODS[i].range);
       const wantV = clamp((goal - r.z) * 28, -SLIDE_SPEED, SLIDE_SPEED);
       r.vz = toward(r.vz, wantV, SLIDE_ACCEL * DT);
       r.z = clamp(r.z + r.vz * DT, -RODS[i].range, RODS[i].range);
@@ -397,7 +463,7 @@ export function packState(s) {
     s.tick, s.size, s.phase, round(s.timer), s.score, s.swapped, s.serveTo, round(s.held), s.rng,
     [x, z, vx, vz].map(round),
     s.rods.map((r) => [r.z, r.vz, r.a, r.w, r.aim, r.idle, r.spin, r.drop].map(round)),
-    s.active, s.slides, round(s.heldAt),
+    s.active, s.slides, round(s.heldAt), s.cover.map(round), s.coverTo, s.coverNext,
   ];
 }
 
@@ -411,5 +477,8 @@ export function unpackState(p) {
     active: [...p[11]],
     slides: [...p[12]],
     heldAt: p[13],
+    cover: [...p[14]],
+    coverTo: [...p[15]],
+    coverNext: [...p[16]],
   };
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Room } from '../server/room.js';
 import { OnlineMatch } from '../client/match.js';
-import { rodsOf } from '../shared/sim.js';
+import { rodsOf, TEAM_RODS } from '../shared/sim.js';
 
 // Plays against bots through a fake connection with a fixed one-way delay.
 test('prediction keeps own rods instant and correct over a 120 ms round trip', () => {
@@ -16,9 +16,9 @@ test('prediction keeps own rods instant and correct over a 120 ms round trip', (
   room.join(me, 'Me');
   room.start(me);
   const match = new OnlineMatch(0, (m) => wires.up.push({ at: now + delay, m }));
-  const own = (s) => s.rods[rodsOf(s, 0)[0]];
   let slide = 0;
   let worst = 0;
+  let nudges = 0;
   let checks = 0;
   let swappedAt = 0;
   let roles = '0,0';
@@ -39,7 +39,13 @@ test('prediction keeps own rods instant and correct over a 120 ms round trip', (
       // Just after a swap the rods we take over were last moved by someone
       // else, so one correction there is expected.
       if (before && now > swappedAt + 60) {
-        worst = Math.max(worst, Math.abs(own(before).z - own(match.state).z));
+        for (const i of rodsOf(match.state, 0)) {
+          const off = Math.abs(before.rods[i].z - match.state.rods[i].z);
+          // The keeper leans by the ball, which others touch unseen for a
+          // moment, so it may be nudged now and then. Nothing else may.
+          if (i === TEAM_RODS[0][0]) nudges += off > 0.05;
+          else worst = Math.max(worst, off);
+        }
         checks++;
       }
     }
@@ -50,5 +56,6 @@ test('prediction keeps own rods instant and correct over a 120 ms round trip', (
   }
   assert.ok(checks > 500);
   assert.ok(worst < 0.05, `own rod was corrected by ${worst}`);
+  assert.ok(nudges < checks * 0.02, `keeper nudged ${nudges} times in ${checks}`);
   assert.ok(match.pending.length < delay * 2 + 6, `pending ${match.pending.length}`);
 });
